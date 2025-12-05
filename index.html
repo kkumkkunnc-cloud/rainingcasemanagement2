@@ -112,11 +112,13 @@
 
     .bubble:hover {
       background: var(--bubble-hover-bg, rgba(251, 191, 36, 0.98));
-      color: #111827;
+      color: var(--bubble-hover-color, #111827);
       transform: scale(1.08) translateY(-6px);
       box-shadow: 0 20px 40px rgba(15, 23, 42, 0.8), 0 8px 16px rgba(0, 0, 0, 0.4);
       animation-play-state: paused;
       z-index: 10;
+      font-weight: 600;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
     }
 
     .bubble:hover::after {
@@ -305,7 +307,7 @@
   </div>
 
   <!-- 배경음악 -->
-  <audio id="bgm" src="./bgm1.mp3.mp3" loop preload="auto"></audio>
+  <audio id="bgm" loop preload="auto"></audio>
 
   <!-- BGM 컨트롤 버튼 (자동 재생 실패 시에도 사용) -->
   <button id="audioControl" class="audio-control paused">
@@ -597,10 +599,37 @@
       const opacity = 0.88 + Math.random() * 0.12;
       bubble.style.setProperty("--bubble-opacity", opacity.toString());
 
+      // 배경색 밝기 계산 함수 (0-255)
+      function getBrightness(rgbaString) {
+        const match = rgbaString.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+        if (!match) return 128; // 기본값
+        const r = parseInt(match[1]);
+        const g = parseInt(match[2]);
+        const b = parseInt(match[3]);
+        // 상대적 밝기 계산 (0.299*R + 0.587*G + 0.114*B)
+        return (r * 0.299 + g * 0.587 + b * 0.114);
+      }
+
+      // 배경색에 맞는 글자 색 결정 (보색 관계)
+      function getContrastTextColor(bgColor) {
+        const brightness = getBrightness(bgColor);
+        // 밝은 배경(밝기 > 128)에는 어두운 글자, 어두운 배경에는 밝은 글자
+        if (brightness > 140) {
+          return "#0f172a"; // 매우 어두운 색 (높은 대비)
+        } else if (brightness > 100) {
+          return "#1e293b"; // 어두운 색
+        } else {
+          return "#ffffff"; // 밝은 색 (어두운 배경용)
+        }
+      }
+
       // 카테고리 색상 반영 (CSS 변수)
       if (cat) {
         bubble.style.setProperty("--bubble-bg", cat.bg);
         bubble.style.setProperty("--bubble-hover-bg", cat.hoverBg);
+        // hover 시 글자 색을 배경색에 맞게 설정
+        const hoverTextColor = getContrastTextColor(cat.hoverBg);
+        bubble.style.setProperty("--bubble-hover-color", hoverTextColor);
       }
 
       // 클릭 시 모달
@@ -632,6 +661,19 @@
     const audioControl = document.getElementById("audioControl");
     const audioLabel = audioControl.querySelector(".audio-label");
 
+    // 가능한 오디오 파일 경로들 (GitHub Pages 호환)
+    const audioPaths = [
+      "./bgm1.mp3.mp3",
+      "bgm1.mp3.mp3",
+      "./bgm1.mp3",
+      "bgm1.mp3",
+      "/bgm1.mp3.mp3",
+      "/bgm1.mp3"
+    ];
+
+    let currentAudioPathIndex = 0;
+    let audioLoaded = false;
+
     function setAudioState(isPlaying) {
       if (isPlaying) {
         audioControl.classList.remove("paused");
@@ -642,16 +684,71 @@
       }
     }
 
+    // 오디오 파일 로드 함수
+    function loadAudio(path) {
+      return new Promise((resolve, reject) => {
+        const testAudio = new Audio();
+        
+        testAudio.addEventListener("canplaythrough", () => {
+          audio.src = path;
+          audioLoaded = true;
+          console.log("오디오 파일 로드 성공:", path);
+          resolve(path);
+        });
+
+        testAudio.addEventListener("error", () => {
+          reject(new Error(`경로 실패: ${path}`));
+        });
+
+        testAudio.src = path;
+        testAudio.load();
+      });
+    }
+
+    // 여러 경로 시도하여 오디오 파일 로드
+    async function tryLoadAudio() {
+      for (let i = 0; i < audioPaths.length; i++) {
+        try {
+          await loadAudio(audioPaths[i]);
+          break; // 성공하면 중단
+        } catch (err) {
+          console.warn(err.message);
+          if (i === audioPaths.length - 1) {
+            // 모든 경로 실패
+            console.error("모든 오디오 파일 경로 시도 실패. 파일이 GitHub 저장소에 있는지 확인하세요.");
+            audioControl.style.display = "none";
+          }
+        }
+      }
+    }
+
     // 오디오 파일 로드 실패 감지
     audio.addEventListener("error", (e) => {
-      console.error("오디오 파일 로드 실패:", e);
-      console.error("파일 경로 확인 필요:", audio.src);
-      audioControl.style.display = "none";
+      if (!audioLoaded) {
+        console.error("오디오 파일 로드 실패:", e);
+        console.error("시도한 경로:", audio.src);
+        // 다음 경로 시도
+        currentAudioPathIndex++;
+        if (currentAudioPathIndex < audioPaths.length) {
+          audio.src = audioPaths[currentAudioPathIndex];
+          audio.load();
+        } else {
+          audioControl.style.display = "none";
+        }
+      }
     });
 
     // 오디오 파일 로드 성공 확인
     audio.addEventListener("canplaythrough", () => {
-      console.log("오디오 파일 로드 성공");
+      if (!audioLoaded) {
+        audioLoaded = true;
+        console.log("오디오 파일 로드 성공:", audio.src);
+      }
+    });
+
+    // 페이지 로드 시 오디오 파일 찾기 시도
+    window.addEventListener("load", () => {
+      tryLoadAudio();
     });
 
     audioControl.addEventListener("click", async () => {
@@ -668,18 +765,20 @@
       }
     });
 
-    // 페이지 로드 시 자동재생 시도
-    window.addEventListener("load", async () => {
-      try {
-        const playPromise = audio.play();
-        if (playPromise !== undefined) {
-          await playPromise;
-          setAudioState(true);
+    // 오디오 로드 후 자동재생 시도
+    audio.addEventListener("canplaythrough", async () => {
+      if (audioLoaded) {
+        try {
+          const playPromise = audio.play();
+          if (playPromise !== undefined) {
+            await playPromise;
+            setAudioState(true);
+          }
+        } catch (err) {
+          // 자동재생이 막힌 경우 – 버튼으로만 재생
+          console.log("자동 재생이 제한되어 수동 재생이 필요합니다.");
+          setAudioState(false);
         }
-      } catch (err) {
-        // 자동재생이 막힌 경우 – 버튼으로만 재생
-        console.log("자동 재생이 제한되어 수동 재생이 필요합니다.");
-        setAudioState(false);
       }
     });
   </script>
